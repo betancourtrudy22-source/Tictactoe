@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tic Tac Toe 3D - Multijugador Online</title>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+<style>
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: #1e2430;
+    color: #eee;
+    text-align: center;
+    margin: 0;
+    padding: 20px;
+  }
+  h1 { color: #f2c94c; margin-bottom: 4px; }
+  .subtitulo { color: #9aa5b1; margin-bottom: 24px; }
+
+  #lobby, #juego { max-width: 900px; margin: 0 auto; }
+
+  .tarjeta {
+    background: #2a3244;
+    border-radius: 12px;
+    padding: 24px;
+    margin: 16px 0;
+  }
+
+  button {
+    background: #f2c94c;
+    color: #1e2430;
+    border: none;
+    padding: 10px 18px;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+    margin: 6px;
+  }
+  button:hover { background: #ffdb70; }
+
+  input[type=text] {
+    padding: 10px;
+    border-radius: 8px;
+    border: none;
+    font-size: 15px;
+    text-align: center;
+    text-transform: uppercase;
+    width: 140px;
+  }
+
+  #panelEstado {
+    display: flex;
+    justify-content: space-around;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  #panelEstado div { margin: 6px 14px; }
+  #codigoSala { font-size: 22px; font-weight: bold; color: #f2c94c; }
+  #turnoTxt { font-size: 18px; font-weight: bold; }
+  #miJugadorTxt { font-weight: bold; color: #6fcf97; }
+
+  #capas {
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .capa { background: #2a3244; border-radius: 10px; padding: 10px; }
+  .capa-titulo { font-size: 13px; color: #9aa5b1; margin-bottom: 6px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 34px);
+    grid-template-rows: repeat(4, 34px);
+    gap: 4px;
+  }
+  .celda {
+    width: 34px; height: 34px;
+    padding: 0;
+    margin: 0;
+    background: #3a4358;
+    color: white;
+    font-size: 15px;
+    border-radius: 5px;
+  }
+  .celda:hover { background: #4a5570; }
+  .celda.marcaX { background: #2f80ed; color: white; }
+  .celda.marcaO { background: #eb5757; color: white; }
+  .celda.ganadora { background: #f2c94c !important; color: #1e2430 !important; }
+
+  #footerBotones { margin-top: 20px; }
+</style>
+</head>
+<body>
+
+<h1>Tic Tac Toe 3D</h1>
+<div class="subtitulo">Multijugador online - tablero 4x4x4</div>
+
+<!-- ============ LOBBY ============ -->
+<div id="lobby">
+  <div class="tarjeta">
+    <h3>Crear una partida nueva</h3>
+    <p>Se genera un código que le compartes al otro jugador.</p>
+    <button onclick="crearPartida()">Crear partida</button>
+  </div>
+  <div class="tarjeta">
+    <h3>Unirme a una partida</h3>
+    <p>Escribe el código que te compartió el anfitrión.</p>
+    <input type="text" id="inputCodigo" maxlength="6" placeholder="CÓDIGO">
+    <button onclick="unirseAPartida()">Unirse</button>
+  </div>
+</div>
+
+<!-- ============ JUEGO ============ -->
+<div id="juego" style="display:none">
+  <div id="panelEstado" class="tarjeta">
+    <div>Código de sala: <span id="codigoSala">-</span></div>
+    <div>Tú eres: <span id="miJugadorTxt">-</span></div>
+    <div id="turnoTxt">-</div>
+    <div id="estadoConexion">-</div>
+  </div>
+
+  <div id="capas"></div>
+
+  <div id="footerBotones">
+    <button onclick="reiniciar()">Reiniciar partida</button>
+    <button onclick="salir()">Salir</button>
+  </div>
+</div>
+
+<script>
+// =====================================================================
+// CONFIGURA AQUÍ TU PROYECTO DE FIREBASE (ver GUIA_WEB_FIREBASE.md)
+// =====================================================================
+
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
+const firebaseConfig = {
+  apiKey: "AIzaSyCo10T5QpwUUBRjjY_T-UqZCWAGHIEuCWw",
+  authDomain: "tic-tac-toe-rudy-133.firebaseapp.com",
+  databaseURL: "https://tic-tac-toe-rudy-133-default-rtdb.firebaseio.com",
+  projectId: "tic-tac-toe-rudy-133",
+  storageBucket: "tic-tac-toe-rudy-133.firebasestorage.app",
+  messagingSenderId: "164204603163",
+  appId: "1:164204603163:web:2200cd5b68b39cac3dd5be",
+  measurementId: "G-1DLNNK5R8D"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+let sala = null;
+let miJugador = null; // 0 (X) o 1 (O)
+let miId = Math.random().toString(36).slice(2) + "-" + Date.now();
+
+function tableroVacio() { return new Array(64).fill(0); }
+
+function generarCodigo() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let c = "";
+  for (let i = 0; i < 5; i++) c += chars[Math.floor(Math.random() * chars.length)];
+  return c;
+}
+
+function crearPartida() {
+  sala = generarCodigo();
+  db.ref("partidas/" + sala).set({
+    jugadas: tableroVacio(),
+    turno: 0,
+    ganador: null,
+    empate: false,
+    lineaGanadora: null,
+    slot0: miId,
+    slot1: null
+  }).then(() => {
+    miJugador = 0;
+    entrarAJuego();
+  }).catch(err => alert("Error creando la partida: " + err.message));
+}
+
+function unirseAPartida() {
+  const codigo = document.getElementById("inputCodigo").value.trim().toUpperCase();
+  if (!codigo) return;
+  const ref = db.ref("partidas/" + codigo);
+  ref.get().then(snap => {
+    if (!snap.exists()) { alert("No existe esa sala."); return; }
+    const datos = snap.val();
+    if (datos.slot1 && datos.slot1 !== miId) { alert("La sala ya está llena."); return; }
+    ref.child("slot1").transaction(actual => {
+      if (actual === null) return miId;
+      return actual === miId ? actual : undefined;
+    }, (error, comprometido) => {
+      if (error) { alert("Error uniéndose: " + error.message); return; }
+      if (!comprometido) { alert("La sala ya está llena."); return; }
+      sala = codigo;
+      miJugador = 1;
+      entrarAJuego();
+    });
+  }).catch(err => alert("Error uniéndose: " + err.message));
+}
+
+function entrarAJuego() {
+  document.getElementById("lobby").style.display = "none";
+  document.getElementById("juego").style.display = "block";
+  document.getElementById("codigoSala").innerText = sala;
+  document.getElementById("miJugadorTxt").innerText = miJugador === 0 ? "X" : "O";
+  construirTablero();
+  db.ref("partidas/" + sala).on("value", snap => {
+    const datos = snap.val();
+    if (!datos) return;
+    renderTablero(datos);
+  });
+}
+
+function construirTablero() {
+  const cont = document.getElementById("capas");
+  cont.innerHTML = "";
+  for (let z = 0; z < 4; z++) {
+    const capaDiv = document.createElement("div");
+    capaDiv.className = "capa";
+    const titulo = document.createElement("div");
+    titulo.className = "capa-titulo";
+    titulo.innerText = "Capa Z=" + z;
+    capaDiv.appendChild(titulo);
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) {
+        const i = z * 16 + y * 4 + x;
+        const btn = document.createElement("button");
+        btn.className = "celda";
+        btn.id = "celda-" + i;
+        btn.onclick = () => intentarJugada(i);
+        grid.appendChild(btn);
+      }
+    }
+    capaDiv.appendChild(grid);
+    cont.appendChild(capaDiv);
+  }
+}
+
+function renderTablero(datos) {
+  for (let i = 0; i < 64; i++) {
+    const btn = document.getElementById("celda-" + i);
+    const v = datos.jugadas[i];
+    btn.innerText = v === -1 ? "X" : (v === 1 ? "O" : "");
+    btn.className = "celda" + (v === -1 ? " marcaX" : "") + (v === 1 ? " marcaO" : "");
+  }
+  if (datos.lineaGanadora) {
+    datos.lineaGanadora.forEach(i => document.getElementById("celda-" + i).classList.add("ganadora"));
+  }
+
+  const turnoTxt = document.getElementById("turnoTxt");
+  if (datos.ganador !== null && datos.ganador !== undefined) {
+    turnoTxt.innerText = "Ganó el Jugador " + (datos.ganador === 0 ? "1 (X)" : "2 (O)");
+  } else if (datos.empate) {
+    turnoTxt.innerText = "Empate";
+  } else {
+    turnoTxt.innerText = (datos.turno === miJugador) ? "Tu turno" : "Turno del rival";
+  }
+
+  document.getElementById("estadoConexion").innerText =
+    (datos.slot0 && datos.slot1) ? "Los 2 jugadores están conectados" : "Esperando al otro jugador...";
+}
+
+function intentarJugada(i) {
+  db.ref("partidas/" + sala).get().then(snap => {
+    const datos = snap.val();
+    if (!datos) return;
+    if (datos.ganador !== null && datos.ganador !== undefined) return;
+    if (datos.empate) return;
+    if (datos.turno !== miJugador) return;
+    if (datos.jugadas[i] !== 0) return;
+
+    const jugadas = datos.jugadas.slice();
+    jugadas[i] = miJugador === 0 ? -1 : 1;
+
+    const resultado = verificarGanador(jugadas, i);
+    const actualizacion = { jugadas: jugadas, turno: 1 - datos.turno };
+
+    if (resultado.gano) {
+      actualizacion.ganador = miJugador;
+      actualizacion.lineaGanadora = resultado.linea;
+    } else if (!jugadas.includes(0)) {
+      actualizacion.empate = true;
+    }
+    db.ref("partidas/" + sala).update(actualizacion);
+  });
+}
+
+function reiniciar() {
+  db.ref("partidas/" + sala).update({
+    jugadas: tableroVacio(),
+    turno: 0,
+    ganador: null,
+    empate: false,
+    lineaGanadora: null
+  });
+}
+
+function salir() { location.reload(); }
+
+// =====================================================================
+// Lógica de victoria - portada 1:1 desde el juego original en Python
+// =====================================================================
+function suma4(jugadas, indices) {
+  let s = 0;
+  indices.forEach(i => s += jugadas[i]);
+  return s === 4 || s === -4;
+}
+
+function verificarGanador(jugadas, i) {
+  const Z = Math.floor(i / 16);
+  const rem = i % 16;
+  const Y = Math.floor(rem / 4);
+  const X = rem % 4;
+  let linea;
+
+  linea = [0,1,2,3].map(x => Z*16 + Y*4 + x);
+  if (suma4(jugadas, linea)) return { gano: true, linea };
+
+  linea = [0,1,2,3].map(y => Z*16 + y*4 + X);
+  if (suma4(jugadas, linea)) return { gano: true, linea };
+
+  linea = [0,1,2,3].map(z => z*16 + Y*4 + X);
+  if (suma4(jugadas, linea)) return { gano: true, linea };
+
+  if (X === Y) {
+    linea = [0,1,2,3].map(t => Z*16 + t*4 + t);
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (X + Y === 3) {
+    linea = [0,1,2,3].map(t => Z*16 + t*4 + (3 - t));
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (X === Z) {
+    linea = [0,1,2,3].map(t => t*16 + Y*4 + t);
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (X + Z === 3) {
+    linea = [0,1,2,3].map(t => (3 - t)*16 + Y*4 + t);
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (Y === Z) {
+    linea = [0,1,2,3].map(t => t*16 + t*4 + X);
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (Y + Z === 3) {
+    linea = [0,1,2,3].map(t => (3 - t)*16 + t*4 + X);
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (X === Y && Y + Z === 3) {
+    linea = [0,1,2,3].map(t => t*16 + (3 - t)*4 + (3 - t));
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (Z === X && Y + Z === 3) {
+    linea = [0,1,2,3].map(t => t*16 + (3 - t)*4 + t);
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (Y === Z && X + Y === 3) {
+    linea = [0,1,2,3].map(t => t*16 + t*4 + (3 - t));
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+  if (Z === Y && Y === X) {
+    linea = [0,1,2,3].map(t => t*16 + t*4 + t);
+    if (suma4(jugadas, linea)) return { gano: true, linea };
+  }
+
+  return { gano: false, linea: null };
+}
+</script>
+</body>
+</html>
